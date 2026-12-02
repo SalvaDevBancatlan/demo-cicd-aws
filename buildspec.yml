@@ -1,0 +1,20 @@
+version: 0.2
+phases:
+  install:
+    commands:
+      - echo "Instalar dependencias"
+  pre_build:
+    commands:
+      - echo "Análisis de secretos y SCA"
+  build:
+    commands:
+      - echo "Compilar y ejecutar pruebas"
+  post_build:
+    commands:
+      - echo "Empaquetar artefactos"
+artifacts:
+  files:
+    - '**/*'
+reports:
+  unit-tests:
+    files: ['**/test-results.xml']
