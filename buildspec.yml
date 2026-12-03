@@ -1,31 +1,27 @@
 version: 0.2
 
-# Requiere un proyecto CodeBuild con imagen WINDOWS:
-#   Environment type : Windows Server 2019
-#   Image            : aws/codebuild/windows-base:2019-3.0 (o la vigente)
-#   Compute          : 7 GB memory, 4 vCPUs (o mayor)
 
 env:
   shell: powershell.exe
   variables:
-    SOLUTION: "AppBancatlan.sln"            
+    SOLUTION: "AppBancatlan.sln"
     BUILD_CONFIG: "Release"
-    GITLEAKS_VERSION: "8.18.4"      
-  # parameter-store:
-  SONAR_HOST: "/pipeline/sonar/host"
-  SONAR_TOKEN: "/pipeline/sonar/token"
+    GITLEAKS_VERSION: "8.18.4"
+  parameter-store:
+    SONAR_HOST: "/pipeline/sonar/host"
+    SONAR_TOKEN: "/pipeline/sonar/token"
 
 phases:
   install:
     commands:
-      - Write-Host "== INSTALL: herramientas =="
+      - Write-Host "== INSTALL - herramientas =="
       - Write-Host "Descargando gitleaks $env:GITLEAKS_VERSION"
       - Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v$env:GITLEAKS_VERSION/gitleaks_${env:GITLEAKS_VERSION}_windows_x64.zip" -OutFile gitleaks.zip
       - Expand-Archive gitleaks.zip -DestinationPath "$env:CODEBUILD_SRC_DIR\tools\gitleaks" -Force
 
   pre_build:
     commands:
-      - Write-Host "== PRE_BUILD: seguridad y dependencias =="
+      - Write-Host "== PRE_BUILD - seguridad y dependencias =="
       # 1) Deteccion de secretos: falla el build si encuentra alguno
       - |
         & "$env:CODEBUILD_SRC_DIR\tools\gitleaks\gitleaks.exe" detect --source . --no-git --redact --exit-code 1
@@ -35,12 +31,14 @@ phases:
         nuget restore $env:SOLUTION
         if ($LASTEXITCODE -ne 0) { exit 1 }
       # 3) SCA (opcional): OWASP Dependency-Check o Snyk sobre packages.config
-      # 4) SAST (opcional): SonarScanner for MSBuild (begin aqui, end en post_build)
-      - SonarScanner.MSBuild.exe begin /k:"mi-app" /d:sonar.host.url=$env:SONAR_HOST /d:sonar.token=$env:SONAR_TOKEN
+      # 4) SAST: SonarScanner for MSBuild (begin aqui, end en post_build)
+      - |
+        SonarScanner.MSBuild.exe begin /k:"mi-app" /d:sonar.host.url="$env:SONAR_HOST" /d:sonar.token="$env:SONAR_TOKEN"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
 
   build:
     commands:
-      - Write-Host "== BUILD: compilar y publicar =="
+      - Write-Host "== BUILD - compilar y publicar =="
       - |
         msbuild $env:SOLUTION /m /p:Configuration=$env:BUILD_CONFIG /p:DeployOnBuild=true /p:WebPublishMethod=FileSystem /p:PublishUrl="$env:CODEBUILD_SRC_DIR\publish" /p:DeleteExistingFiles=true
         if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -54,9 +52,11 @@ phases:
 
   post_build:
     commands:
-      - Write-Host "== POST_BUILD: cierre =="
-      - SonarScanner.MSBuild.exe end /d:sonar.token=$env:SONAR_TOKEN
-      - Write-Host "Build finalizado: $env:CODEBUILD_BUILD_ID"
+      - Write-Host "== POST_BUILD - cierre =="
+      - |
+        SonarScanner.MSBuild.exe end /d:sonar.token="$env:SONAR_TOKEN"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+      - Write-Host "Build finalizado - $env:CODEBUILD_BUILD_ID"
 
 reports:
   pruebas-unitarias:
@@ -69,7 +69,7 @@ artifacts:
   files:
     - "**/*"
   base-directory: publish
-  name: MiApp
+  name: AppBancatlan
 
 cache:
   paths:
