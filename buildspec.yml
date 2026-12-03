@@ -1,20 +1,76 @@
 version: 0.2
+
+# Requiere un proyecto CodeBuild con imagen WINDOWS:
+#   Environment type : Windows Server 2019
+#   Image            : aws/codebuild/windows-base:2019-3.0 (o la vigente)
+#   Compute          : 7 GB memory, 4 vCPUs (o mayor)
+
+env:
+  shell: powershell.exe
+  variables:
+    SOLUTION: "AppBancatlan.sln"            
+    BUILD_CONFIG: "Release"
+    GITLEAKS_VERSION: "8.18.4"      
+  # parameter-store:
+  SONAR_HOST: "/pipeline/sonar/host"
+  SONAR_TOKEN: "/pipeline/sonar/token"
+
 phases:
   install:
     commands:
-      - echo "Instalar dependencias"
+      - Write-Host "== INSTALL: herramientas =="
+      - Write-Host "Descargando gitleaks $env:GITLEAKS_VERSION"
+      - Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v$env:GITLEAKS_VERSION/gitleaks_${env:GITLEAKS_VERSION}_windows_x64.zip" -OutFile gitleaks.zip
+      - Expand-Archive gitleaks.zip -DestinationPath "$env:CODEBUILD_SRC_DIR\tools\gitleaks" -Force
+
   pre_build:
     commands:
-      - echo "Análisis de secretos y SCA"
+      - Write-Host "== PRE_BUILD: seguridad y dependencias =="
+      # 1) Deteccion de secretos: falla el build si encuentra alguno
+      - |
+        & "$env:CODEBUILD_SRC_DIR\tools\gitleaks\gitleaks.exe" detect --source . --no-git --redact --exit-code 1
+        if ($LASTEXITCODE -ne 0) { Write-Host "Secretos detectados"; exit 1 }
+      # 2) Restaurar paquetes NuGet
+      - |
+        nuget restore $env:SOLUTION
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+      # 3) SCA (opcional): OWASP Dependency-Check o Snyk sobre packages.config
+      # 4) SAST (opcional): SonarScanner for MSBuild (begin aqui, end en post_build)
+      - SonarScanner.MSBuild.exe begin /k:"mi-app" /d:sonar.host.url=$env:SONAR_HOST /d:sonar.token=$env:SONAR_TOKEN
+
   build:
     commands:
-      - echo "Compilar y ejecutar pruebas"
+      - Write-Host "== BUILD: compilar y publicar =="
+      - |
+        msbuild $env:SOLUTION /m /p:Configuration=$env:BUILD_CONFIG /p:DeployOnBuild=true /p:WebPublishMethod=FileSystem /p:PublishUrl="$env:CODEBUILD_SRC_DIR\publish" /p:DeleteExistingFiles=true
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+      - Write-Host "== TEST =="
+      - |
+        $tests = Get-ChildItem -Recurse -Filter "*Tests.dll" | Where-Object { $_.FullName -match "\\bin\\$env:BUILD_CONFIG\\" } | ForEach-Object { $_.FullName }
+        if ($tests) {
+          vstest.console.exe $tests /Logger:"trx;LogFileName=test-results.trx" /ResultsDirectory:"$env:CODEBUILD_SRC_DIR\TestResults"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+        } else { Write-Host "No se encontraron proyectos de pruebas" }
+
   post_build:
     commands:
-      - echo "Empaquetar artefactos"
+      - Write-Host "== POST_BUILD: cierre =="
+      - SonarScanner.MSBuild.exe end /d:sonar.token=$env:SONAR_TOKEN
+      - Write-Host "Build finalizado: $env:CODEBUILD_BUILD_ID"
+
+reports:
+  pruebas-unitarias:
+    files:
+      - "TestResults/*.trx"
+    base-directory: "."
+    file-format: VisualStudioTrx
+
 artifacts:
   files:
-    - '**/*'
-reports:
-  unit-tests:
-    files: ['**/test-results.xml']
+    - "**/*"
+  base-directory: publish
+  name: MiApp
+
+cache:
+  paths:
+    - "packages\\**\\*"
