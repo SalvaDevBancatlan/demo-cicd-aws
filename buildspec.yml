@@ -7,25 +7,28 @@ env:
     SOLUTION: "AppBancatlan.sln"
     BUILD_CONFIG: "Release"
     GITLEAKS_VERSION: "8.18.4"
-  parameter-store:
-    SONAR_HOST: "/pipeline/sonar/host"
-    SONAR_TOKEN: "/pipeline/sonar/token"
+    GITLEAKS_DIR: "C:\\tools\\gitleaks"
+    
+  #parameter-store:
+    #SONAR_HOST: "/pipeline/sonar/host"
+    #SONAR_TOKEN: "/pipeline/sonar/token"
 
 phases:
   install:
     commands:
       - Write-Host "== INSTALL - herramientas =="
       - Write-Host "Descargando gitleaks $env:GITLEAKS_VERSION"
-      - Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v$env:GITLEAKS_VERSION/gitleaks_${env:GITLEAKS_VERSION}_windows_x64.zip" -OutFile gitleaks.zip
-      - Expand-Archive gitleaks.zip -DestinationPath "$env:CODEBUILD_SRC_DIR\tools\gitleaks" -Force
+      - New-Item -ItemType Directory -Path $env:GITLEAKS_DIR -Force | Out-Null
+      - Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v$env:GITLEAKS_VERSION/gitleaks_${env:GITLEAKS_VERSION}_windows_x64.zip" -OutFile "$env:GITLEAKS_DIR\gitleaks.zip"
+      - Expand-Archive "$env:GITLEAKS_DIR\gitleaks.zip -DestinationPath $env:GITLEAKS_DIR -Force
 
   pre_build:
     commands:
       - Write-Host "== PRE_BUILD - seguridad y dependencias =="
       # 1) Deteccion de secretos: modo diagnostivo: imprime archivos y reglas
       - |
-        & "$env:CODEBUILD_SRC_DIR\tools\gitleaks\gitleaks.exe" detect --source . --no-git -v --exit-code 0
-      
+        & "$env:GITLEAKS_DIR\gitleaks.exe" detect --source . --no-git --redact --exit-code 1
+        if ($LASTEXITCODE -ne 0) { Write-Host "Secretos detectados"; exit 1 }
       # 2) Restaurar paquetes NuGet
       - |
         nuget restore $env:SOLUTION
@@ -40,7 +43,7 @@ phases:
     commands:
       - Write-Host "== BUILD - compilar y publicar =="
       - |
-        msbuild $env:SOLUTION /m /p:Configuration=$env:BUILD_CONFIG /p:DeployOnBuild=true /p:WebPublishMethod=FileSystem /p:PublishUrl="$env:CODEBUILD_SRC_DIR\publish" /p:DeleteExistingFiles=true
+        msbuild $env:SOLUTION /m /p:Configuration=$env:BUILD_CONFIG /p:DeployOnBuild=true /p:WebPublishMethod=FileSystem /p:PublishUrl="$env:CODEBUILD_SRC_DIR\publish" 
         if ($LASTEXITCODE -ne 0) { exit 1 }
       - Write-Host "== TEST =="
       - |
@@ -54,7 +57,7 @@ phases:
     commands:
       - Write-Host "== POST_BUILD - cierre =="
       - |
-        SonarScanner.MSBuild.exe end /d:sonar.token="$env:SONAR_TOKEN"
+        SonarScanner.MSBuild.exe end /d:sonar.login="$env:SONAR_TOKEN"
         if ($LASTEXITCODE -ne 0) { exit 1 }
       - Write-Host "Build finalizado - $env:CODEBUILD_BUILD_ID"
 
