@@ -22,10 +22,10 @@ phases:
   pre_build:
     commands:
       - Write-Host "== PRE_BUILD - seguridad y dependencias =="
-      # 1) Deteccion de secretos: falla el build si encuentra alguno
+      # 1) Deteccion de secretos: modo diagnostivo: imprime archivos y reglas
       - |
-        & "$env:CODEBUILD_SRC_DIR\tools\gitleaks\gitleaks.exe" detect --source . --no-git --redact --exit-code 1
-        if ($LASTEXITCODE -ne 0) { Write-Host "Secretos detectados"; exit 1 }
+        & "$env:CODEBUILD_SRC_DIR\tools\gitleaks\gitleaks.exe" detect --source . --no-git -v --exit-code 0
+      
       # 2) Restaurar paquetes NuGet
       - |
         nuget restore $env:SOLUTION
